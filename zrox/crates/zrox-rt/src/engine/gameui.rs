@@ -29,7 +29,7 @@ pub fn show_text_for(text: &str, ms: u32) -> bool {
         return false;
     }
     let s = c_text(text, 250);
-    game_fn!(g::UI_SHOW_TEXT_TIMED, fn(usize, f32, *const u8))(queue, ms as f32, s.as_ptr());
+    game_fn!(g::UI_SHOW_TEXT_TIMED, fn(usize, f32, *const u8))(queue, ms as f32 / 1000.0, s.as_ptr()); // the game reads seconds
     true
 }
 
