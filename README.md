@@ -88,6 +88,43 @@ since a gamepad's throttle stick springs back to the middle.
 - **The drone doesn't break,** and the battery lasts forever unless you turn draining on (see
   [Settings file](#settings-file-larpfpvini)).
 
+### Buy the drone in the game (optional)
+
+Off by default: F2 then gives you the drone for free. To buy it in the game instead, open
+`mods\LarpFPV\mods\larp_fpv.toml`, change `shop = false` to `shop = true`, and restart the game. If the file is not there, create
+it with the two lines `[mod]` and `shop = true`.
+
+1. Take out the phone. Its home screen has a **Drone Store** tile with a drone-racing picture. Select
+   it: the phone goes away and the store opens.
+2. Select **FPV drone** to order it for $500. The money comes out of your wallet cash, but the order
+   only goes through once the story has given you a bank account.
+3. Delivery takes 3 hours of in-game time, about 22 minutes of real play (an in-game minute is about
+   7.3 real seconds). Only time while you play counts: loading screens and the pause menu don't.
+4. The parcel is left on the ground beside the mailbox next to Jason's house, at the foot of the post,
+   and marked on the map. Walk up to it on foot and press the interact button once to pick it up.
+   From then on F2 flies the drone as usual.
+
+If you can't get to the parcel, open the store again and pick **Bring the parcel to me**: it is put
+down beside you instead.
+
+Good to know:
+
+- The purchase is stored once for this game installation, not per save. Loading an older save keeps
+  the drone, and gives you back the money as that save had it.
+- If the game crashes or closes while you pay, the order counts as placed when you start again. You
+  are never charged twice.
+- Sleeping or skipping time in the game doesn't make the delivery come sooner.
+- Setting `shop` back to `false` gives you the drone for free again.
+- The tile's picture is one that ships with the game.
+- The store's tile changes the phone's data in the game's memory. It was made for game version
+  1.0.2.1; if anything there doesn't look as expected, the tile switches itself off until the next
+  start, and `zrox.log` says why.
+- If the tile is off for that reason and you don't own the drone yet, F2 flies it for free until the
+  next start (a message says so once); what you bought or ordered is kept.
+
+Debug switches for scripted tests exist; they are described at the top of `mod/src/shop.rs` and
+`mod/src/phoneapp.rs`.
+
 Something wrong? `mods\LarpFPV\fpvhost.log` and `mods\LarpFPV\zrox.log` say what the mod saw. Attach
 them to an [issue](https://github.com/Printathan/LarpFPV/issues).
 

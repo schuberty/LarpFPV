@@ -728,7 +728,7 @@ fn housekeeping(game: &Game<'_>, s: &mut State, now: u64) {
 }
 
 /// Whether the game's handler for a command is the one this mod was written against.
-fn checked(game: &Game<'_>, (hash, at): (u64, usize)) -> bool {
+pub(crate) fn checked(game: &Game<'_>, (hash, at): (u64, usize)) -> bool {
     game.command_handler(hash) == Some(zrox::hooks::game_base() + at)
 }
 

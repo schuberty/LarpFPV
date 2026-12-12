@@ -21,6 +21,10 @@ spots_style = "none"
 # once the map is up (zrox.log names it), a hash ("0x...") pins one, "none" leaves a plain dot.
 spots_sprite = "auto"
 
+# --- Drone shop ----------------------------------------------------------------------------
+# true: buy the drone on the in-game phone before F2 flies it (see the README). false: F2 is free.
+shop = false
+
 # --- Pedestrians and the drone -------------------------------------------------------------
 # People turn to look at the drone, step away when it buzzes past, and get hurt when it hits
 # them. false switches all of it off.

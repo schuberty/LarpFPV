@@ -43,6 +43,11 @@ impl Model {
             zrox::log!("larp-fpv: drone model: the game has no prop_am_ld_bj_drone_dzy_01a; flying without it");
             return None;
         }
+        Self::create(HASH, at, rows)
+    }
+
+    /// Creates a prop of model `hash` (the game knows it) at the pose; None (logged) if the game refuses.
+    pub fn create(hash: u64, at: Vec3, rows: [Vec3; 3]) -> Option<Model> {
         let [r, f, u] = rows;
         let o = at - u * DROP;
         #[repr(C, align(32))]
@@ -52,7 +57,7 @@ impl Model {
         let obj = unsafe {
             let owner = rd::<u32>(game_addr(g::SCRIPT_OWNER_DEFAULT));
             let create: extern "C" fn(u64, *const Mtx, u32, u32) -> usize = core::mem::transmute(game_addr(g::OBJECT_CREATE_AT.rva));
-            create(HASH, &m, 1, owner)
+            create(hash, &m, 1, owner)
         };
         let Some(slot) = Pool::Objects.slot_of(obj).filter(|_| obj != 0) else {
             zrox::log!("larp-fpv: drone model: the game refused to create it ({obj:#x}); flying without it");
