@@ -23,6 +23,25 @@ pub trait MenuHandler {
     fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()>;
 }
 
+impl Game<'_> {
+    /// Opens the mod's menu on the page its handler's [`MenuHandler::open`] gives, on this or the
+    /// next hook call. If it is open already, that page replaces what it shows (to show new state).
+    pub fn open_menu(&self) {
+        self.state.borrow_mut().menu_request = Some(true);
+    }
+
+    /// Closes the mod's menu (the handler gets [`Event::Closed`]).
+    pub fn close_menu(&self) {
+        self.state.borrow_mut().menu_request = Some(false);
+    }
+
+    /// Whether the mod's menu is open, counting an open or close asked for and not done yet.
+    pub fn menu_open(&self) -> bool {
+        let s = self.state.borrow();
+        s.menu_request.unwrap_or(s.menu_open)
+    }
+}
+
 /// What the player did in the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
@@ -181,7 +200,8 @@ pub enum Event {
     Toggled { page: u32, row: usize, on: bool },
     /// The search text of a page changed; the owner updates its rows with [`Page::set_rows`].
     Search { page: u32, text: String },
-    /// The menu was closed.
+    /// The menu was closed, whatever closed it (the player, its key, [`Menu::close`],
+    /// [`Game::close_menu`], or the mod stopping).
     Closed,
 }
 

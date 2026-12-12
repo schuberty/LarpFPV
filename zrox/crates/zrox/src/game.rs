@@ -62,6 +62,10 @@ pub(crate) struct State {
     pub(crate) prompt_request: Option<crate::prompt::Request>,
     pub(crate) prompt_open: bool,
     pub(crate) prompt_cancel: bool,
+    /// [`Game::open_menu`] (`true`) or [`Game::close_menu`] (`false`) asked for, and whether the
+    /// mod's menu is open (as of the last hook call).
+    pub(crate) menu_request: Option<bool>,
+    pub(crate) menu_open: bool,
 }
 
 /// A point blip kept on an entity: moved to it on every hook call.

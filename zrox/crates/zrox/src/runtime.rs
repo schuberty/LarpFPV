@@ -23,6 +23,7 @@ use zrox_rt::{link, log, sys};
 
 use crate::events::{Args, ExportError, ExportInfo, Export, GameEvent, ModEvent};
 use crate::game::State;
+use crate::registry::NO_MENU_ACTION;
 use zrox_rt::bus;
 use crate::menu::{Event, Input, Menu, MenuHandler, Row, RowKind, View};
 use crate::{Error, Game, Mod};
@@ -484,12 +485,6 @@ impl Runtime {
     /// Stops the mod ([`unload`]): its unload hooks, then everything it shows on screen.
     fn unload(&mut self, now: u64) {
         crate::log!("unloading: a hot-reload host stops this copy of the mod");
-        let game = Game::new(&self.state, now);
-        for mut f in core::mem::take(&mut self.on_unload) {
-            if let Err(e) = f(&game) {
-                crate::log!("unload hook failed: {e}");
-            }
-        }
         if let Some(mr) = &mut self.menu {
             if mr.prompt.take().is_some() {
                 self.state.borrow_mut().prompt_open = false;
@@ -498,7 +493,15 @@ impl Runtime {
             mr.queued.clear();
             mr.render();
         }
-        if let Some(p) = pad_share::page(now) {
+        // The handler gets Closed before the mod's unload hooks run.
+        self.closed_check(now);
+        let game = Game::new(&self.state, now);
+        for mut f in core::mem::take(&mut self.on_unload) {
+            if let Err(e) = f(&game) {
+                crate::log!("unload hook failed: {e}");
+            }
+        }
+        if let Some(p) = pad_share::page(now, false) {
             pad_share::set_open(p, false);
         }
         self.images.render(String::new());
@@ -529,28 +532,36 @@ impl Runtime {
             // The controller: RB + D-pad left opens and closes the menu; while it is open the
             // D-pad, A, B, LB and RB drive it and are kept from the game (read first, then blocked).
             let open = mr.menu.is_open();
-            let page = pad_share::page(now);
-            let held = match page {
+            let page = pad_share::page(now, open);
+            let held = without_typed(match page {
                 Some(p) => pad_share::menu_buttons(p),
-                None => pad_buttons(&table),
-            };
+                None => pad_buttons(),
+            }, &table);
             if let Some(p) = page {
                 pad_share::set_open(p, open);
             }
-            if held != 0 && held != mr.pad.prev {
+            // A menu without key: no pad toggle, and the player's buttons are its business only while open.
+            let keyed = !mr.keyless();
+            if held != 0 && held != mr.pad.prev && (open || keyed) {
                 crate::log!("pad: menu buttons held {held:#04x} (menu {})", if open { "open" } else { "closed" });
             }
-            let (toggle, pad_keys) = mr.pad.poll(held, now, open);
+            let (toggle, pad_keys) = mr.poll_pad(held, now, open);
             if open {
-                if page.is_none() {
-                    for c in PAD_BLOCKED {
-                        crate::controls::disable_with_related_raw(c);
-                    }
+                // Also with a host's page: it holds back only the pad, these keep the keyboard's Esc and arrows from the game.
+                for c in PAD_BLOCKED {
+                    crate::controls::disable_with_related_raw(c);
                 }
                 if !mr.pad.blocking {
                     mr.pad.blocking = true;
-                    let how = if page.is_some() { "the host holds them back" } else { "game controls disabled" };
+                    let how = if page.is_some() {
+                        "read from the host's controller page, which holds them back"
+                    } else {
+                        "no controller page at 0x5a524f580000 (Larp without LARP_TRAINER=1 and no mod sharing it), so they are read through control names, which this game may update only inside its own UI; game controls disabled"
+                    };
                     crate::log!("pad: the D-pad, A, B, LB and RB drive the menu ({how})");
+                }
+                if !pad_keys.is_empty() {
+                    crate::log!("pad: buttons {held:#04x} give the menu {pad_keys:?}");
                 }
                 mr.queued.extend(pad_keys.into_iter().map(|k| (k, false)));
             } else {
@@ -620,8 +631,10 @@ impl Runtime {
                 self.run(i, now, now);
             }
         }
+        self.menu_request(now);
         self.start_prompt(now);
         self.drive_menu(now);
+        self.closed_check(now);
         let spec = crate::textures::image_spec(&self.state.borrow());
         self.images.render(spec);
         let report = self.state.borrow_mut().profiler.due(now);
@@ -733,6 +746,12 @@ impl Runtime {
             mr.menu.close();
             return;
         }
+        self.open_menu(now);
+    }
+
+    /// Opens the menu on the handler's first page, or puts that page in place of the open one.
+    fn open_menu(&mut self, now: u64) {
+        let Some(mr) = &mut self.menu else { return };
         let game = Game::new(&self.state, now);
         if mr.failed {
             // The menu can't be drawn: don't let an invisible menu take the keyboard.
@@ -743,6 +762,8 @@ impl Runtime {
         match mr.handler.open(&game) {
             Ok(page) => {
                 mr.menu.open(page);
+                // So a menu that closes before the next check (its movie fails) still gets Closed.
+                mr.open = true;
                 mr.presses.sync(&keys::read_game_keyboard());
                 mr.queued.clear();
             }
@@ -750,10 +771,42 @@ impl Runtime {
         }
     }
 
+    /// Does what [`Game::open_menu`] or [`Game::close_menu`] asked for.
+    fn menu_request(&mut self, now: u64) {
+        let Some(open) = self.state.borrow_mut().menu_request.take() else { return };
+        let Some(mr) = &mut self.menu else {
+            crate::log!("menu: the mod asked to open or close its menu, but registered none");
+            return;
+        };
+        if mr.prompt.is_some() {
+            crate::log!("menu: a text prompt is open; the menu stays as it is");
+        } else if open {
+            self.open_menu(now);
+        } else {
+            mr.menu.close();
+        }
+    }
+
+    /// Sends the handler [`Event::Closed`] when its menu closed, by whatever route, and keeps
+    /// [`Game::menu_open`] current.
+    fn closed_check(&mut self, now: u64) {
+        let Some(mr) = &mut self.menu else { return };
+        let was_open = mr.open;
+        // Updated first, so `Game::menu_open` is current inside the Closed handler.
+        mr.open = mr.menu.is_open() && mr.prompt.is_none();
+        self.state.borrow_mut().menu_open = mr.open;
+        if was_open && !mr.open {
+            let game = Game::new(&self.state, now);
+            if let Err(e) = mr.handler.event(&game, &mut mr.menu, Event::Closed) {
+                crate::log!("menu: {e}");
+            }
+        }
+    }
+
     /// Shows a text prompt a mod asked for ([`Game::ask_text`]).
     fn start_prompt(&mut self, now: u64) {
         let Some(req) = self.state.borrow_mut().prompt_request.take() else { return };
-        let mr = self.menu.get_or_insert_with(|| MenuRuntime::new(usize::MAX, Box::new(NoMenu)));
+        let mr = self.menu.get_or_insert_with(|| MenuRuntime::new(NO_MENU_ACTION, Box::new(NoMenu)));
         let game = Game::new(&self.state, now);
         if mr.failed || mr.menu.is_open() {
             let why = if mr.failed { "the menu can't be shown" } else { "the mod's menu is open" };
@@ -788,6 +841,7 @@ impl Runtime {
                         answer = Some(a);
                     }
                 }
+                // Closed reaches the handler from `closed_check`, whatever closed the menu.
                 (None | Some(Event::Closed), None) => {}
                 (Some(event), None) => {
                     let game = Game::new(&self.state, now);
@@ -911,6 +965,8 @@ struct MenuRuntime {
     shown: Option<View>,
     /// The controller's menu buttons.
     pad: PadMenu,
+    /// The handler's menu was open (not a text prompt) at the last check: see `closed_check`.
+    open: bool,
 }
 
 const PAD_UP: u8 = 1;
@@ -955,15 +1011,20 @@ const PAD_BLOCKED: [Control; 16] = [
     Control::named("INPUT_JUMP"),
 ];
 
-/// The menu buttons held now. A button whose keyboard stand-in key is down is left out: with no
-/// controller connected the keyboard is a pad too, and the menu already reads those keys.
-fn pad_buttons(table: &impl KeyState) -> u8 {
+/// The menu buttons held now, by control name.
+fn pad_buttons() -> u8 {
     let mut held = 0;
     for (bit, controls) in PAD_CONTROLS {
         if controls.iter().any(|&c| crate::controls::held_raw(c)) {
             held |= bit;
         }
     }
+    held
+}
+
+/// `held` without each button whose keyboard stand-in key is down: with no controller connected
+/// the keyboard is a pad too (also in a host's page), and the menu already reads those keys.
+fn without_typed(mut held: u8, table: &impl KeyState) -> u8 {
     let typed = [
         (PAD_UP, table.is_down(Key::Up)),
         (PAD_DOWN, table.is_down(Key::Down)),
@@ -979,7 +1040,8 @@ fn pad_buttons(table: &impl KeyState) -> u8 {
     held
 }
 
-/// The page VIctory shares for the menu (Z-ROX builds of CGBJ): the host pads' buttons, read
+/// The page VIctory shares for the menu (Z-ROX builds of CGBJ; also Larp with `LARP_TRAINER=1`, or
+/// a mod's own GameInput hook, LarpFPV's `pad_block.rs`): the host pads' buttons, read
 /// before the game gets them, and a flag that makes the host hold the menu's buttons back from
 /// the game while the menu is open.
 mod pad_share {
@@ -999,12 +1061,19 @@ mod pad_share {
         unsafe { &*((page + offset) as *const AtomicU32) }
     }
 
-    /// The page, when the host made one (looked for again every 5 s while it isn't there).
-    pub fn page(now: u64) -> Option<usize> {
+    /// The page, when the host made one: looked for again every 5 s while it isn't there, every call while the menu
+    /// is `open` (a host may make it valid only while it is needed, as LarpFPV's `pad_block.rs` does for its store).
+    /// A host that clears the magic word (the page stays mapped) takes it back: this menu reads the pad itself again.
+    pub fn page(now: u64, open: bool) -> Option<usize> {
         match STATE.load(Ordering::Relaxed) {
-            1 => return Some(ADDRESS),
+            1 if word(ADDRESS, 0).load(Ordering::Acquire) == MAGIC => return Some(ADDRESS),
+            1 => {
+                crate::log!("pad: the host no longer shares the controller with the menu");
+                STATE.store(now as usize + 2, Ordering::Relaxed);
+                return None;
+            }
             0 => {}
-            missed if (now as usize) < missed - 2 + 5000 => return None,
+            missed if !open && (now as usize) < missed - 2 + 5000 => return None,
             _ => {}
         }
         let found = zrox_rt::sys::query(ADDRESS).is_some_and(|r| r.writable() && r.base == ADDRESS)
@@ -1107,7 +1176,20 @@ impl MenuRuntime {
             failed: false,
             shown: None,
             pad: PadMenu::default(),
+            open: false,
         }
+    }
+
+    /// Registered with [`Mod::menu_without_key`] (or made for a text prompt): only
+    /// [`Game::open_menu`] opens it.
+    fn keyless(&self) -> bool {
+        self.index == NO_MENU_ACTION
+    }
+
+    /// The controller's menu buttons ([`PadMenu::poll`]); a keyless menu gets no RB + D-pad left toggle.
+    fn poll_pad(&mut self, held: u8, now: u64, open: bool) -> (bool, Vec<Key>) {
+        let (toggle, keys) = self.pad.poll(held, now, open);
+        (toggle && !self.keyless(), keys)
     }
 
     /// Brings the movie up to date with the menu.
@@ -1253,6 +1335,32 @@ mod tests {
         g.admit(1, 0, vec![]);
         g.admit(2, 0, vec![0]);
         assert_eq!(g.admit(1, QUEUED_PRESS_MAX_AGE_MS + 1, vec![1]), (Admit::Run(vec![1]), 1));
+    }
+
+    #[test]
+    fn typed_keys_are_not_pad_buttons_too() {
+        struct Down(Key);
+        impl KeyState for Down {
+            fn is_down(&self, k: Key) -> bool {
+                k == self.0
+            }
+        }
+        let all = PAD_UP | PAD_DOWN | PAD_A | PAD_B;
+        assert_eq!(without_typed(all, &keys::Unavailable), all);
+        assert_eq!(without_typed(all, &Down(Key::Up)), PAD_DOWN | PAD_A | PAD_B);
+        assert_eq!(without_typed(all, &Down(Key::Escape)), PAD_UP | PAD_DOWN | PAD_A);
+    }
+
+    #[test]
+    fn keyless_menus_get_no_pad_toggle() {
+        let rb_left = |mr: &mut MenuRuntime| {
+            mr.poll_pad(PAD_RB, 0, false);
+            let t = mr.poll_pad(PAD_RB | PAD_LEFT, 1, false).0;
+            mr.poll_pad(0, 2, false);
+            t
+        };
+        assert!(rb_left(&mut MenuRuntime::new(0, Box::new(NoMenu))), "a keyed menu toggles");
+        assert!(!rb_left(&mut MenuRuntime::new(NO_MENU_ACTION, Box::new(NoMenu))), "a keyless menu doesn't");
     }
 
     #[test]

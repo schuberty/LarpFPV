@@ -32,6 +32,9 @@ pub struct ModInfo {
 
 pub(crate) type StartFn = Box<dyn FnMut(&Game<'_>) -> Result<()>>;
 
+/// The menu's action index for a menu with no open/close action.
+pub(crate) const NO_MENU_ACTION: usize = usize::MAX;
+
 /// The registration handle `register!` passes to the mod.
 pub struct Mod {
     pub(crate) info: ModInfo,
@@ -93,6 +96,18 @@ impl Mod {
         self.add("menu", Some(key.into()), Box::new(|_| Ok(())));
         if self.actions.len() > before {
             self.menu = Some((before, Box::new(handler)));
+        }
+        self
+    }
+
+    /// Registers the mod's menu with no key and no controller toggle: only the mod opens it, with
+    /// [`Game::open_menu`]. Once open it works as [`Mod::menu`]'s. One menu per mod.
+    pub fn menu_without_key(&mut self, handler: impl MenuHandler + 'static) -> &mut Self {
+        if self.menu.is_some() {
+            self.problems.push("a second menu was registered; keeping the first".to_string());
+        } else {
+            // No action: no index any hotkey or the pad toggle can fire.
+            self.menu = Some((NO_MENU_ACTION, Box::new(handler)));
         }
         self
     }
@@ -310,6 +325,25 @@ mod tests {
         assert_eq!(m.on_start.len(), 1);
         assert_eq!(m.on_unload.len(), 1);
         assert!(m.problems.is_empty());
+    }
+
+    struct Nothing;
+    impl MenuHandler for Nothing {
+        fn open(&mut self, _: &Game<'_>) -> Result<crate::menu::Page> {
+            Err(crate::Error::NotFound)
+        }
+        fn event(&mut self, _: &Game<'_>, _: &mut crate::menu::Menu, _: crate::menu::Event) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_menu_without_key_has_no_action() {
+        let mut m = with_config("");
+        m.menu_without_key(Nothing).menu(Key::F4, Nothing);
+        assert!(m.actions.is_empty());
+        assert_eq!(m.menu.as_ref().map(|(i, _)| *i), Some(NO_MENU_ACTION));
+        assert_eq!(m.problems.len(), 1, "the second menu");
     }
 
     #[test]

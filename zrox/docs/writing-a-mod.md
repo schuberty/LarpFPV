@@ -724,6 +724,17 @@ Giving and taking are inventory transactions that land a moment later, so read a
 timer. Weapons are items too, but are given with `give_weapon` (which sets their ammo). The player
 uses an item (eats, puts on armour) from the game's inventory; a mod can't use one for them yet.
 
+## Menus
+
+`m.menu(Key::F4, handler)` registers the mod's menu (a `MenuHandler`: `open` gives the first
+page, `event` gets what the player chose); its key or RB + D-pad Left opens and closes it, and
+while it is open the D-pad, A, B, LB and RB (or the arrows, Enter, Escape) drive it.
+`m.menu_without_key(handler)` registers one with neither: only the mod opens it, e.g. from a
+control it watches. `g.open_menu()` opens the menu on `open`'s page (if it is open already,
+that page replaces the shown one, to show new state), `g.close_menu()` closes it, and
+`g.menu_open()` says whether it is open. The handler gets `Event::Closed` however the menu
+closed: the player backing out, its key, `Menu::close`, `g.close_menu()` or the mod stopping.
+
 ## Asking for text
 
 `g.ask_text(title, initial, |g, answer| ...)` shows a text field in the game's menu UI; the player
